@@ -1,0 +1,92 @@
+"""Full-frame, short-window tennis ball screening. Candidates require visual review."""
+from pathlib import Path
+import subprocess
+from lobs import high_ball, proof
+import cv2
+import numpy as np
+
+def dots(im,bg):
+    mask=cv2.inRange(cv2.cvtColor(im,cv2.COLOR_BGR2HSV),(20,36,127),(55,255,255))
+    delta=cv2.absdiff(im,bg)
+    mask &= cv2.threshold(cv2.max(delta[:,:,1],delta[:,:,2]),24,255,cv2.THRESH_BINARY)[1]
+    stats=cv2.connectedComponentsWithStats(mask)[2][1:]
+    # Reject detections on a moving body, uniform or court signage.
+    blobs=[]
+    changed=cv2.threshold(cv2.max(delta[:,:,1],delta[:,:,2]),28,1,cv2.THRESH_BINARY)[1]
+    for x,y,w,h,a in stats:
+        if not (3<=a<=135 and w<=22 and h<=22): continue
+        if y<60 or y>526 or x<12 or x>948: continue
+        if changed[y-9:y+h+9,x-9:x+w+9].sum()-a>65+a: continue
+        blobs.append((int(x+w/2),int(y+h/2)))
+    return blobs[:100]
+
+def track(z,cut):
+    # Find a moving, compact yellow-green object close to the cut. Fit
+    # short constant-velocity arcs, allowing missing frames and a bounce.
+    obs=[dots(im,z[(i+10)%len(z)]) for i,im in enumerate(z)]
+    best=None
+    for i in range(max(0,cut-7),min(cut,len(z)-4)):
+        for x,y in obs[i]:
+            for u,v in obs[i+2]:
+                dx,dy=(u-x)/2,(v-y)/2
+                if dy<3 or not 5<=np.hypot(dx,dy)<=65: continue
+                pts=[]
+                for j in range(max(0,i-3),min(len(obs),i+8)):
+                    dt=j-i
+                    dist,a,b=min((((a-x-dt*dx)**2+(b-y-dt*dy)**2,a,b) for a,b in obs[j]),default=(1e8,0,0))
+                    if dist<=(2+.14*dt**2+.04*abs(dt)*np.hypot(dx,dy))**2:
+                        pts.append((j,a,b))
+                if len(pts)<5 or pts[0][0]>cut-1 or pts[-1][0]<cut: continue
+                if max(p[1] for p in pts)-min(p[1] for p in pts)<10 and abs(dy)<6: continue
+                score=(len(pts),abs(dy),abs(dx))
+                if best is None or score>best[0]: best=(score,pts)
+    return best[1] if best else []
+
+def screen(ff,source,t,file):
+    cut=min(18,int(t*30))
+    raw=subprocess.check_output([ff,'-nostdin','-v','error','-threads','2','-ss',str(t-cut/30),'-i',str(source),'-an','-vf','fps=30:start_time=0,scale=960:540:flags=bilinear','-frames:v',str(cut+31),'-pix_fmt','bgr24','-f','rawvideo','-'])
+    z=np.frombuffer(raw,'u1').reshape(-1,540,960,3)
+    if len(z)<cut+5 or cut<6: return 'short'
+    if high_ball(z,cut):
+        proof(ff,source,t,file)
+        return 'high'
+    pts=track(z,cut)
+    if not pts: return 'no_track'
+    _,x,y=min(pts,key=lambda p:abs(p[0]-cut))
+    left=max(0,min(960-416,x-208))
+    top=max(0,min(540-232,y-116))
+    tiles=[]
+    for dt in [-8,-4,-2,-1,0,1,2,3,4,5,6,7,9,12,16,22]:
+        k=cut+dt
+        a=z[k,top:top+232,left:left+416].copy() if k<len(z) else np.zeros((232,416,3),np.uint8)
+        if dt==0: a[:,:4]=(0,153,255)
+        cv2.putText(a,f'{dt:+d}/30',(4,17),0,.5,(0,230,255),1)
+        tiles.append(a)
+    if not cv2.imwrite(str(file),np.vstack([np.hstack(tiles[j:j+4]) for j in range(0,16,4)])):
+        raise OSError(file)
+    return 'motion'
+
+def review_issue(row,s,e):
+    # Flight detection flags moving objects near the cut. Even an empty
+    # screen or a distractor cannot establish when the live ball died.
+    if row.get('flight') not in ('motion','short','no_track','high'):
+        return 'screen missing'
+    if row.get('outcome') not in ('bounce','net','second_bounce','offscreen'):
+        return 'live ball outcome missing'
+    if not (row.get('ball_evidence') or '').strip():
+        return 'ball evidence missing'
+    try:
+        event=float(row['event_s'])
+    except (KeyError,TypeError,ValueError):
+        return 'result time missing'
+    if not np.isfinite(event) or event<s:
+        return 'invalid result time'
+    tail=e-event
+    if tail<.20-1e-7:
+        return f'early ({tail:+.3f}s)'
+    if tail>.60+1e-7:
+        return f'late ({tail:+.3f}s)'
+    return ''
+
+def decision(row,s,e):
+    return not review_issue(row,s,e)

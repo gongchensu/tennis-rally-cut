@@ -1,0 +1,4 @@
+interface:
+  display_name: "网球回合剪辑"
+  short_description: "本地识别发球和回合结束，去除空档，保留原声并按回合精剪"
+  default_prompt: "用 $tennis-rally-cut 把网球视频剪成从发球到结束的全部回合，保留原声。"
