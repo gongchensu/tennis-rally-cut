@@ -1,10 +1,31 @@
-"""Render frame-aligned cuts from start,end CSV. Cache lossless audio segments for revisions."""
-import argparse,csv,os,sys,shutil,subprocess,hashlib,math
+"""Render frame-aligned video cuts and assemble audio from the source once."""
+import argparse,csv,os,sys,shutil,subprocess,hashlib,math,re
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 def stamp(s):
  ms=round(s*1000)
  return f'{ms//3600000:02d}:{ms//60000%60:02d}:{ms//1000%60:02d}.{ms%1000:03d}'
+def source_info(ff,src):
+ probe=subprocess.run([ff,'-nostdin','-hide_banner','-i',str(src)],stderr=subprocess.PIPE,
+                      text=True,errors='replace').stderr
+ video=next((s.strip() for s in probe.splitlines() if 'Video:' in s),'')
+ duration=re.search(r'Duration: (\d+):(\d+):([\d.]+)',probe)
+ if video:print('Source',video,flush=True)
+ if duration:
+  h,m,s=map(float,duration.groups())
+  return h*3600+m*60+s
+ return 0
+
+def video_encoder(ff,args):
+ if args.bitrate and not args.cpu and sys.platform=='darwin':
+  return ['-c:v','h264_videotoolbox','-b:v',args.bitrate,'-bf','0']
+ available=subprocess.check_output([ff,'-hide_banner','-encoders'],text=True,errors='replace')
+ hevc=not (args.h264 or args.bitrate) and 'libx265' in available
+ enc=['-c:v','libx265','-tag:v','hvc1','-x265-params','log-level=error:pools=4'] if hevc else ['-c:v','libx264','-threads','4']
+ quality=args.crf if args.crf is not None else (19 if hevc else 18)
+ rate=['-b:v',args.bitrate] if args.bitrate else ['-crf',str(quality)]
+ return enc+['-preset','medium','-bf','0']+rate
+
 def render():
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument('source',type=Path);p.add_argument('csv',type=Path);p.add_argument('output',type=Path)
@@ -12,7 +33,11 @@ def render():
  p.add_argument('--pcm',type=Path,help='Optional predecoded 48k stereo signed 16-bit little endian')
  p.add_argument('--cache',type=Path,default=Path('parts'))
  p.add_argument('--fps',type=int,default=30,choices=(24,25,30,48,50,60))
- p.add_argument('--jobs',type=int,default=3);p.add_argument('--bitrate',default='10M')
+ p.add_argument('--jobs',type=int,default=3)
+ rate=p.add_mutually_exclusive_group()
+ rate.add_argument('--bitrate',help='Explicit H.264 bitrate override, e.g. 4M')
+ rate.add_argument('--crf',type=int,choices=range(0,52),metavar='0..51',help='Constant quality, lower is finer. Default HEVC 19 or AVC 18')
+ p.add_argument('--h264',action='store_true',help='Use AVC for compatibility')
  p.add_argument('--cpu',action='store_true')
  args=p.parse_args()
  src=args.source.resolve(strict=True);dst=args.output.resolve()
@@ -23,8 +48,10 @@ def render():
   ff=imageio_ffmpeg.get_ffmpeg_exe()
  fps=args.fps
  base=[ff,'-nostdin','-v','error','-y']
- use_hw=sys.platform=='darwin' and not args.cpu
- encoder=['-c:v','h264_videotoolbox','-b:v',args.bitrate,'-bf','0'] if use_hw else ['-c:v','libx264','-preset','veryfast','-crf','17','-bf','0','-threads','4']
+ duration=source_info(ff,src)
+ encoder=video_encoder(ff,args)
+ tag=['-tag:v','hvc1'] if 'libx265' in encoder else []
+ print('Encoding',' '.join(encoder),flush=True)
  root=args.cache.resolve();root.mkdir(parents=True,exist_ok=True)
  with args.csv.open(encoding='utf-8-sig') as f:
   records=list(csv.DictReader(f))
@@ -34,7 +61,7 @@ def render():
   blocks=[(key,len(list(block))) for key,block in itertools.groupby(labels)]
   if len({key for key,n in blocks})!=len(blocks):sys.exit('Keep all segments of a point together')
  if not cuts or any(not(0<=s<e and math.isfinite(e)) or round((e-s)*fps)<2 or (j and s<cuts[j-1][1]) for j,(s,e) in enumerate(cuts)):sys.exit('Invalid or overlapping cuts')
- stat=src.stat();key=str((src,stat.st_size,stat.st_mtime_ns,fps,encoder))
+ stat=src.stat();key=str(('video-only-gop8',src,stat.st_size,stat.st_mtime_ns,fps,encoder))
  def make(item):
   s,e=item
   frames=round((e-s)*fps);length=frames/fps
@@ -43,8 +70,7 @@ def render():
   if not path.exists():
    tmp=path.with_suffix('.tmp.mov')
    vf=f'fps={fps}:start_time=0,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={frames},format=yuv420p'
-   af=f'aresample=48000:async=1:first_pts=0,apad,atrim=end_sample={frames*(48000//fps)},afade=in:d=0.012,afade=out:st={length-.022:.6f}:d=0.022'
-   subprocess.run(base+['-ss',str(s),'-threads','4','-t',str(length+.12),'-i',str(src),'-map','0:v:0','-map','0:a:0','-vf',vf,'-af',af]+encoder+['-g',str(2*fps),'-video_track_timescale','48000','-c:a','pcm_s16le','-ac','2',str(tmp)],check=True)
+   subprocess.run(base+['-ss',str(s),'-threads','4','-t',str(length+.12),'-i',str(src),'-map','0:v:0','-an','-vf',vf]+encoder+['-g',str(8*fps),'-video_track_timescale','48000',str(tmp)],check=True)
    tmp.replace(path)
   return path,frames
  with ThreadPoolExecutor(args.jobs) as pool:
@@ -86,11 +112,18 @@ def render():
    buf[:len(ramp)]=(buf[:len(ramp)]*ramp)
    buf[-len(ramp):]=(buf[-len(ramp):]*ramp[::-1])
    out.write(buf.tobytes())
- subprocess.run(base+['-f','concat','-safe','1','-i',str(concat),'-i',str(meta),'-f','s16le','-ar','48000','-ac','2','-i',str(audio),'-map','0:v:0','-map','2:a:0','-map_chapters','1','-c:v','copy','-c:a','aac','-b:a','224k','-movflags','+faststart',str(tmp)],check=True)
+ subprocess.run(base+['-f','concat','-safe','1','-i',str(concat),'-i',str(meta),'-f','s16le','-ar','48000','-ac','2','-i',str(audio),'-map','0:v:0','-map','2:a:0','-map_chapters','1','-c:v','copy']+tag+['-c:a','aac','-b:a','192k','-movflags','+faststart',str(tmp)],check=True)
  audio.unlink()
  if not args.pcm: pcm.unlink()
  dst.parent.mkdir(exist_ok=True,parents=True);shutil.move(tmp,dst)
  with dst.with_suffix('.csv').open('w',encoding='utf-8-sig',newline='') as f:
   w=csv.writer(f);w.writerow(['回合编号','类型','成片开始','成片结束','原片开始','原片结束','时长（秒）','start','end']);w.writerows(rows)
  print(len(blocks),"chapters",len(rows),"clips",stamp(cur/fps),cur,'frames',dst)
+ size=dst.stat().st_size
+ print(f'Output {size/1e6:.2f} MB, {size*60*fps/cur/1e6:.2f} MB/min')
+ if duration:
+  ratio=size*duration*fps/(cur*stat.st_size)
+  print(f'Source {stat.st_size*60/duration/1e6:.2f} MB/min, output/source per minute {ratio:.2f}x')
+  if ratio>1.25 or (cur/fps<duration and size>=stat.st_size):
+   print('Review storage: compare a higher CRF on fast action and check ball detail before delivery.')
 if __name__=='__main__':render()

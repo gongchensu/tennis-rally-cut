@@ -81,8 +81,38 @@ def review_issue(row,s,e):
         return 'result time missing'
     if not np.isfinite(event) or event<s:
         return 'invalid result time'
-    tail=e-event
-    if tail<.20-1e-7:
+    # A valid bounce can still be followed by another stroke, especially
+    # when a player steps in and the microphone misses a soft pickup.
+    if row.get('continuation') == 'live':
+        return 'rally continues'
+    if row.get('continuation') not in ('stopped','reset','retry'):
+        return 'continuation unchecked'
+    if not (row.get('after_evidence') or '').strip():
+        return 'post-cut evidence missing'
+    if (row.get('kind') == 'serve' and row['continuation'] != 'retry') or (
+            row.get('kind') == 'end' and row['continuation'] == 'retry'):
+        return 'serve transition mismatch'
+    # Post-cut footage can establish that play stopped without showing
+    # the viewer the end of the last defensive attempt. Check both clocks.
+    response=row.get('response')
+    if response not in ('clear','reach','chase','obscured'):
+        return 'receiver response unchecked'
+    if not (row.get('response_evidence') or '').strip():
+        return 'visible response evidence missing'
+    anchor=event
+    if response=='clear':
+        if str(row.get('resolved_s','')).strip():
+            return 'clear result cannot extend tail'
+    else:
+        try:
+            resolved=float(row['resolved_s'])
+        except (KeyError,TypeError,ValueError):
+            return 'response time missing'
+        if not np.isfinite(resolved) or resolved<s:
+            return 'invalid response time'
+        anchor=max(event,resolved)
+    tail=e-anchor
+    if tail<.40-1e-7:
         return f'early ({tail:+.3f}s)'
     if tail>.60+1e-7:
         return f'late ({tail:+.3f}s)'

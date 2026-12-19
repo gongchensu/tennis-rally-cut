@@ -4,13 +4,15 @@
 
 [English quick start](README.en.md)
 
+v1.1.0 会单独检查球的落点和接球方最后一次救球。高压后对方还在起跳、追球或被遮挡时，需确认结果在剪辑中可见。旧的分末复核表需补填接球方动作，已有剪辑表仍可使用。导出默认优先 H.265，支持用 `--h264` 选择 H.264，并报告每分钟文件大小。
+
 ## 安装
 
 **用 Codex 安装**。把下面这段发给能访问本机文件和网络的 Codex。
 
 > 请从 https://github.com/gongchensu/tennis-rally-cut/releases/latest 下载 tennis-rally-cut 安装包，解压并阅读使用说明。用 Python 3.12 运行 install.py，安装到当前用户目录并验证 doctor 通过。如已有同名技能，保留现有版本并告诉我。安装完成后告诉我如何调用。
 
-**手动安装**。从 [Releases](https://github.com/gongchensu/tennis-rally-cut/releases/latest) 的 Assets 下载 `tennis-rally-cut-v1.0.0.zip`，解压后在 `install.py` 所在目录运行对应命令。建议使用 64 位 Python 3.12。首次安装需要联网获取依赖。
+**手动安装**。从 [Releases](https://github.com/gongchensu/tennis-rally-cut/releases/latest) 的 Assets 下载 `tennis-rally-cut-v1.1.0.zip`，解压后在 `install.py` 所在目录运行对应命令。建议使用 64 位 Python 3.12。首次安装需要联网获取依赖。
 
 macOS 和 Linux
 

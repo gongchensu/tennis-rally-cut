@@ -87,33 +87,36 @@ def main():
         def tile(dt,detail):
             j=pivot+dt
             im=frames[j] if 0<=j<len(frames) else np.zeros_like(frames[0])
-            if detail: a=im[56:212,289:671].copy()
+            if detail: a=im[32:212,230:730].copy()
             else: a=cv2.resize(full[j] if 0<=j<len(full) else np.zeros_like(full[0]),(272,153),interpolation=cv2.INTER_AREA)
             if dt==0: a[:,:3]=(0,170,255)
             if nxt is not None and t+dt/10>=nxt: a[:3]=(55,200,65)
             cv2.putText(a,point+(' S' if kind=='serve' else '')+f' {dt/10:+.1f}',(5,14),0,.41,(0,220,255),1)
             return a
         sheet=np.vstack([np.hstack([tile(d,False) for d in group]) for group in
-                   ([-16,-8,-3,0,3,6],[10,15,22,34,55,80])])
+                   ([-16,-8,-3,0,3,6],[9,12,15,18,22,26],[30,35,40,48,55,80])])
         # Look backward to the last live exchange, not just beyond the proposed cut.
         earlier=[round(d) for d in np.linspace(-pivot,-min(pivot,3),12)]
         strip=np.hstack([cv2.resize(tile(d,False),(160,90),interpolation=cv2.INTER_AREA)
                          for d in earlier])
         detail=dst/f'detail-{key}.jpg'
-        if tag!='court':
-            grid=np.vstack([np.hstack([tile(d,True) for d in group]) for group in
-                  ([-8,-5,-2,0],[2,4,6,8],[10,13,16,20],[25,32,42,60])])
-            if not cv2.imwrite(str(detail),grid): raise RuntimeError(str(detail))
+        # Compare the last retained frame sample with the follow-through
+        # even when most movement came from the near player.
+        grid=np.vstack([np.hstack([tile(d,True) for d in group]) for group in
+              ([-8,-5,-3,-2],[-1,0,1,2],[3,4,5,6],[8,10,13,16],[20,25,32,42])])
+        if not cv2.imwrite(str(detail),grid): raise RuntimeError(str(detail))
         prev=old.get(key,{})
         flight_file=dst/f'flight-{key}.jpg'
         state=screen(ff,args.source,t,flight_file)
         info=[state,flight_file.name if state in ('motion','high') else '',
-              prev.get('outcome',''),prev.get('event_s',''),prev.get('ball_evidence','')]
+              prev.get('outcome',''),prev.get('event_s',''),prev.get('ball_evidence',''),
+              prev.get('continuation',''),prev.get('after_evidence',''),
+              prev.get('response',''),prev.get('resolved_s',''),prev.get('response_evidence','')]
         # Never display an unverified legacy decision as approved.
         status=prev.get('status','pending')
         if review_issue(dict(prev,flight=state),s,t) or not prev.get('evidence','').strip():
             status='pending'
-        return sheet,strip,[key,point,kind,s,t,tag,far,net,base,detail.name if tag!='court' else '',
+        return sheet,strip,[key,point,kind,s,t,tag,far,net,base,detail.name,
                       status,prev.get('evidence','')]+info
     cv2.setNumThreads(1)
     result=[]
@@ -128,7 +131,7 @@ def main():
     tmp=report.with_suffix('.tmp')
     with tmp.open('w',encoding='utf-8-sig',newline='') as f:
         w=csv.writer(f)
-        w.writerow('id point kind start end focus far net baseline detail status evidence flight flight_image outcome event_s ball_evidence overview tails'.split())
+        w.writerow('id point kind start end focus far net baseline detail status evidence flight flight_image outcome event_s ball_evidence continuation after_evidence response resolved_s response_evidence overview tails'.split())
         w.writerows(result)
     tmp.replace(report)
     print(len(result),'cuts,',sum(r[10]!='ok' for r in result),'pending',report)

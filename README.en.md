@@ -4,6 +4,8 @@ A Codex skill for cutting local tennis footage into playable points. It exports 
 
 [中文文档](README.md)
 
+Version 1.1.0 checks the ball outcome and the receiver’s final attempt separately. Existing cut lists still work. Older review sheets need new receiver evidence. Export now prefers HEVC when available, supports `--h264`, and reports storage per minute.
+
 ## Install
 
 1. Download the ZIP from the **Assets** section of the [latest release](https://github.com/gongchensu/tennis-rally-cut/releases/latest).
