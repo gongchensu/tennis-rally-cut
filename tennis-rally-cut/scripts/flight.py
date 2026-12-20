@@ -118,5 +118,80 @@ def review_issue(row,s,e):
         return f'late ({tail:+.3f}s)'
     return ''
 
+
+def trajectory(ff,source,t,file):
+    # Full width including the sidelines. Each tile shows ten successive
+    # samples, so an upward or faint return need not trigger the dot filter.
+    before=min(30,int(t*30))
+    cmd=[ff,'-nostdin','-v','error','-threads','2','-ss',str(t-before/30),
+         '-i',str(source),'-an','-vf','fps=30:start_time=0,scale=1280:720:flags=area',
+         '-frames:v',str(before+90),'-pix_fmt','gray','-f','rawvideo','-']
+    tiles=[]
+    with subprocess.Popen(cmd,stdout=subprocess.PIPE) as proc:
+        with proc.stdout as stream:
+            for start in range(-30,90,10):
+                offset=max(-before,start)
+                count=max(0,start+10-offset)
+                raw=stream.read(count*720*1280)
+                frames=np.frombuffer(raw,np.uint8).reshape(-1,720,1280)
+                tile=np.zeros((360,640,3),np.uint8)
+                if len(frames):
+                    base=frames[len(frames)//2]
+                    peak=frames.max(axis=0)
+                    color=cv2.merge([base,peak,cv2.add(peak,cv2.subtract(peak,base))])
+                    tile=cv2.resize(color,(640,360),interpolation=cv2.INTER_AREA)
+                # The second row starts with the first excluded sample.
+                if start==0: tile[:,:5]=(0,80,255)
+                label=f'{t+offset/30:.3f}  {len(frames)}/10' if len(frames) else 'unavailable'
+                cv2.putText(tile,label,(10,22),0,.58,(0,255,255),1,cv2.LINE_AA)
+                tiles.append(tile)
+        if proc.wait(): raise subprocess.CalledProcessError(proc.returncode,cmd)
+    image=np.vstack([np.hstack(tiles[j:j+3]) for j in range(0,12,3)])
+    if not cv2.imwrite(str(file),image,[cv2.IMWRITE_JPEG_QUALITY,95]): raise OSError(file)
+
+REVIEW_FIELDS='last_hit_s hit_evidence last_live_s followup followup_evidence exit_edge serve_result serve_result_s serve_evidence'.split()
+
+def boundary_issue(row,s,e):
+    # Compare the final stroke with the claimed result independently of
+    # the detector. A bounce preceding a pickup cannot end this rally.
+    if row.get('followup') in ('return','reentry','airborne'):
+        return 'follow the live ball'
+    if row.get('followup')!='dead' or not (row.get('followup_evidence') or '').strip():
+        return 'trajectory unchecked'
+    if row.get('kind') not in ('serve','end'): return 'boundary type missing'
+    try:
+        hit=float(row['last_hit_s'])
+        event=float(row['event_s'])
+    except (KeyError,TypeError,ValueError):
+        return 'stroke or result time missing'
+    if not s<=hit<event<=e or not (row.get('hit_evidence') or '').strip():
+        return 'verify final stroke before result'
+    # From the reverse pass, record a frame where the result is still
+    # undecided. Reject an earlier apparent bounce even with a valid tail.
+    try:
+        live=float(row['last_live_s'])
+    except (KeyError,TypeError,ValueError):
+        return 'last live frame missing'
+    if not hit<=live<=event: return 'live ball after apparent result or before stroke'
+    if row.get('outcome')=='offscreen':
+        if row.get('exit_edge') not in ('left','right','bottom','top'):
+            return 'ball exit unconfirmed'
+    elif row.get('exit_edge'):
+        return 'unexpected ball exit'
+    if row['kind']=='serve':
+        # A tape deflection alone is not a serve outcome. A soft block
+        # after the bounce can make the final event later than the serve.
+        if row.get('serve_result') not in ('bounce','net_drop','volley'):
+            return 'serve result unresolved'
+        if not (row.get('serve_evidence') or '').strip(): return 'serve evidence missing'
+        try:
+            landed=float(row['serve_result_s'])
+        except (KeyError,TypeError,ValueError):
+            return 'serve time missing'
+        if not s<landed<=event: return 'serve outcome must be visible'
+        if row['serve_result']=='net_drop' and row.get('outcome')!='net':
+            return 'net drop mismatch'
+    return review_issue(row,s,e)
+
 def decision(row,s,e):
-    return not review_issue(row,s,e)
+    return not boundary_issue(row,s,e)

@@ -4,7 +4,7 @@ A Codex skill for cutting local tennis footage into playable points. It exports 
 
 [中文文档](README.md)
 
-Version 1.1.0 checks the ball outcome and the receiver’s final attempt separately. Existing cut lists still work. Older review sheets need new receiver evidence. Export now prefers HEVC when available, supports `--h264`, and reports storage per minute.
+Version 1.2.0 adds full-court motion sheets for every cut. Review the last stroke, the last visible live ball and its outcome, including each serve before a retry. Follow tape deflections to the bounce or net drop. Keep the receiver’s reaction when the line call is unclear. Existing cut lists work. Earlier reviews require additional evidence.
 
 ## Install
 

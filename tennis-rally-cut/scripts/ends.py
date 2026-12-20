@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse, csv, os, subprocess, shutil, hashlib
 from concurrent.futures import ThreadPoolExecutor
 import cv2, numpy as np
-from flight import screen, review_issue
+from flight import screen, trajectory, boundary_issue, REVIEW_FIELDS
 
 def classify(frames, pivot):
     counts=[]
@@ -27,7 +27,9 @@ def main():
     p.add_argument('--jobs',type=int,default=3)
     p.add_argument('--check',action='store_true',help='Require a reviewed reason for every current boundary')
     p.add_argument('--lookback',type=float,default=18,help='Seconds before cut to inspect for dead time')
-    p.add_argument('--end-points',nargs='+',help='Local revision only. Select final boundaries by point ID')
+    selection=p.add_mutually_exclusive_group()
+    selection.add_argument('--points',nargs='+',help='Review all segments of these points, including retries')
+    selection.add_argument('--end-points',nargs='+',help='Local revision only. Select final boundaries by point ID')
     args=p.parse_args()
     if not np.isfinite(args.lookback) or args.lookback<2: p.error('Look back at least 2 seconds')
     with args.cuts.open(encoding='utf-8-sig') as f: rows=list(csv.DictReader(f))
@@ -37,13 +39,13 @@ def main():
     dst.mkdir(exist_ok=True,parents=True)
     indices=list(range(len(rows)))
     report=dst/'review.csv'
-    if args.end_points:
-        selected=set(args.end_points)
+    if args.end_points or args.points:
+        selected=set(args.end_points or args.points)
         if selected-set(labels): p.error('Unknown point IDs: '+', '.join(sorted(selected-set(labels))))
         indices=[i for i,k in enumerate(labels) if k in selected and
-                 (i+1==len(labels) or labels[i+1]!=k)]
+                 (args.points or i+1==len(labels) or labels[i+1]!=k)]
         suffix=hashlib.sha256(repr(sorted(selected)).encode()).hexdigest()[:10]
-        dst=dst/('partial-'+suffix)
+        dst=dst/(('points-' if args.points else 'partial-')+suffix)
         dst.mkdir(exist_ok=True)
         report=dst/'review.csv'
     stat=args.source.stat()
@@ -62,12 +64,14 @@ def main():
         for i in indices:
             key,point,kind,s,e,_=identity(i)
             r=old.get(key,{})
-            issue=review_issue(r,s,e)
+            issue=boundary_issue(dict(r,kind=kind),s,e)
+            if r.get('trajectory')!=f'path-{key}.jpg' or not (dst/f'path-{key}.jpg').is_file():
+                issue='trajectory image missing'
             if not issue and (r.get('status')!='ok' or not (r.get('evidence') or '').strip()):
                 issue='unreviewed'
             if issue: missing.append(f'{point}/{kind} {issue}')
         if missing: p.error(f'{len(missing)} unconfirmed cuts: '+', '.join(missing[:20]))
-        print(len(indices),'verified boundaries', 'partial (ends only)' if args.end_points else 'full list')
+        print(len(indices),'verified boundaries', 'partial (ends only)' if args.end_points else ('partial (all segments)' if args.points else 'full list'))
         return
     ff=os.getenv('FF') or shutil.which('ffmpeg')
     if not ff:
@@ -107,6 +111,8 @@ def main():
         if not cv2.imwrite(str(detail),grid): raise RuntimeError(str(detail))
         prev=old.get(key,{})
         flight_file=dst/f'flight-{key}.jpg'
+        path=dst/f'path-{key}.jpg'
+        trajectory(ff,args.source,t,path)
         state=screen(ff,args.source,t,flight_file)
         info=[state,flight_file.name if state in ('motion','high') else '',
               prev.get('outcome',''),prev.get('event_s',''),prev.get('ball_evidence',''),
@@ -114,7 +120,8 @@ def main():
               prev.get('response',''),prev.get('resolved_s',''),prev.get('response_evidence','')]
         # Never display an unverified legacy decision as approved.
         status=prev.get('status','pending')
-        if review_issue(dict(prev,flight=state),s,t) or not prev.get('evidence','').strip():
+        info+=[path.name]+[prev.get(k,'') for k in REVIEW_FIELDS]
+        if boundary_issue(dict(prev,flight=state,kind=kind),s,t) or not prev.get('evidence','').strip():
             status='pending'
         return sheet,strip,[key,point,kind,s,t,tag,far,net,base,detail.name,
                       status,prev.get('evidence','')]+info
@@ -131,7 +138,7 @@ def main():
     tmp=report.with_suffix('.tmp')
     with tmp.open('w',encoding='utf-8-sig',newline='') as f:
         w=csv.writer(f)
-        w.writerow('id point kind start end focus far net baseline detail status evidence flight flight_image outcome event_s ball_evidence continuation after_evidence response resolved_s response_evidence overview tails'.split())
+        w.writerow('id point kind start end focus far net baseline detail status evidence flight flight_image outcome event_s ball_evidence continuation after_evidence response resolved_s response_evidence trajectory'.split()+REVIEW_FIELDS+['overview','tails'])
         w.writerows(result)
     tmp.replace(report)
     print(len(result),'cuts,',sum(r[10]!='ok' for r in result),'pending',report)

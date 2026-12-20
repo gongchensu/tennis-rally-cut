@@ -83,5 +83,62 @@ class Endings(unittest.TestCase):
         for label in ('other_ball','false_alarm','net'):
             self.assertTrue(review_issue(dict(row,outcome=label,ball_evidence='余球'),3312,3330))
 
+
+class BoundaryChecks(unittest.TestCase):
+    def test_live_ball_regressions(self):
+        from flight import boundary_issue
+        # Start, original cut, final stroke, result, reaction, revised cut.
+        cases=[
+            (4902.67,4907.84,4907.43,4909.25,None,4909.78,'second_bounce',{}),
+            (5493.59,5495.91,5494.83,5495.92,5496.14,5496.67,'bounce',
+             dict(kind='serve',continuation='retry',serve_result='bounce',
+                  serve_result_s=5495.92,serve_evidence='网带上方弹高，落地后回升')),
+            (5804.37,5810.70,5809.98,5810.98,None,5811.50,'net',{}),
+            (5934.47,5945.77,5946.28,5948.13,5948.78,5949.27,'offscreen',
+             dict(exit_edge='left'))]
+        for start,old,hit,event,react,new,result,extra in cases:
+            with self.subTest(old=old):
+                r=dict(kind='end',flight='no_track',outcome=result,event_s=event,
+                       continuation='stopped',ball_evidence='沿最后一拍追到结果',
+                       after_evidence='双方停止对打',response='chase' if react else 'clear',
+                       response_evidence='接球者未再救回',resolved_s=react or '',
+                       last_hit_s=hit,last_live_s=event-.04,hit_evidence='原帧确认最后出球方向',
+                       followup='dead',followup_evidence='排除后续有效回击')
+                r.update(extra)
+                self.assertTrue(boundary_issue(r,start,old))
+                self.assertEqual(boundary_issue(r,start,new),'')
+                for state in ('return','reentry','airborne','unclear',''):
+                    self.assertTrue(boundary_issue(dict(r,followup=state),start,new))
+                for field in ('last_hit_s','last_live_s','hit_evidence','followup_evidence',*extra):
+                    self.assertTrue(boundary_issue(dict(r,**{field:''}),start,new))
+                # A plausible but incorrect earlier event used to pass.
+                legacy=dict(r,event_s=old-.54,response='clear',resolved_s='')
+                self.assertEqual(review_issue(legacy,start,old),'')
+                self.assertTrue(boundary_issue(legacy,start,old))
+                for bad in ('nan','inf',hit-.1,event+.1):
+                    self.assertTrue(boundary_issue(dict(r,last_live_s=bad),start,new))
+                if result=='offscreen':
+                    self.assertTrue(boundary_issue(dict(r,exit_edge='player'),start,new))
+                if r['kind']=='serve':
+                    for value in ('net_tape','unknown',''):
+                        self.assertTrue(boundary_issue(dict(r,serve_result=value),start,new))
+                    for value in ('nan','inf',start,event+.1):
+                        self.assertTrue(boundary_issue(dict(r,serve_result_s=value),start,new))
+
+    def test_local_review_includes_retries(self):
+        import ends,sys,tempfile,contextlib,io
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as root:
+            folder=Path(root)
+            cuts=folder/'cuts.csv'
+            cuts.write_text('point,start,end\n12,0,2\n12,4,7\n12,9,12\n13,13,16\n')
+            for option,count in [('--points',3),('--end-points',1)]:
+                argv=['ends',str(cuts),str(cuts),str(folder),option,'12','--check']
+                with patch.object(sys,'argv',argv),contextlib.redirect_stderr(io.StringIO()) as log:
+                    with self.assertRaises(SystemExit): ends.main()
+                self.assertIn(f'{count} unconfirmed cuts',log.getvalue())
+                self.assertEqual(log.getvalue().count('12/serve'),count-1)
+
 if __name__=='__main__':
     unittest.main()
