@@ -1,6 +1,17 @@
-网球回合剪辑  1.2.0  |  Codex 本地技能
+网球回合剪辑  1.3.0  |  Codex 本地技能
 
 v1.2.0 为每个切点增加全场球路图，复核最后触拍、仍在飞行的球和最终结果。同分内每次发球都要核对落地反弹、网底落球或凌空处理。看不清界内外时保留接发反应，不推定下一次是二发。已有剪辑表可继续用，旧复核记录需补证据。
+
+
+## 可选的逐分比分条
+
+v1.3.0 可配合 [tennis-match-analysis 1.1.0 以上](https://github.com/gongchensu/tennis-match-analysis) 使用。分别安装后，先用分析技能核对逐分得主，生成 scores.json，再从原片和同编号分段表导出。在解压目录运行以下示例时请使用已安装技能的 scripts/run.py 路径。
+
+```sh
+python3 tennis-rally-cut/scripts/run.py render source.mp4 cuts.csv scored.mp4 --scoreboard scores.json --cache scored-parts
+```
+
+左上角显示姓名、发球人、回合编号、局次、各盘局分及开球前小分。同一分多段共用一个比分。改判后按相同缓存路径另存新版。暂判需要 --score-preview，可用 --score-font 指定中文字体。盘末有足够死球尾留时可加 --score-tail 0.5。普通剪辑仍可独立使用。
 
 给另一台电脑安装
 
@@ -14,7 +25,7 @@ v1.2.0 为每个切点增加全场球路图，复核最后触拍、仍在飞行�
 macOS 或 Linux     python3 install.py
 Windows            py -3.12 install.py
 
-建议使用带 venv 和 pip 的 64 位 Python 3.12。安装器要求 3.10 以上和适配本机的二进制依赖包。首次安装默认联网下载 NumPy、OpenCV 和带 FFmpeg 的 imageio-ffmpeg。只在 Apple 芯片 Mac 上完成了实际试装。若使用离线环境，可用 --offline 指向已备齐相应平台依赖的 wheel 目录。
+建议使用带 venv 和 pip 的 64 位 Python 3.12。安装器要求 3.10 以上和适配本机的二进制依赖包。首次安装默认联网下载 Pillow、NumPy、OpenCV 和带 FFmpeg 的 imageio-ffmpeg。只在 Apple 芯片 Mac 上完成了实际试装。若使用离线环境，可用 --offline 指向已备齐相应平台依赖的 wheel 目录。
 
 默认安装到用户主目录下的 .agents/skills/tennis-rally-cut。技能脚本及独立 Python 环境放在一起。安装器遇到同名文件夹会停止。自定义技能父目录用 --root。确认需要替换旧版后再加 --upgrade，旧版会备份到技能父目录的上一级 skill-backups 文件夹。重装前请保留个人改动。
 

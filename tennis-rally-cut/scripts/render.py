@@ -39,7 +39,14 @@ def render():
  rate.add_argument('--crf',type=int,choices=range(0,52),metavar='0..51',help='Constant quality, lower is finer. Default HEVC 19 or AVC 18')
  p.add_argument('--h264',action='store_true',help='Use AVC for compatibility')
  p.add_argument('--cpu',action='store_true')
+ p.add_argument('--scoreboard',type=Path,help='Pre-serve tennis-scoreboard/1 JSON by stable point ID')
+ p.add_argument('--score-preview',action='store_true',help='Permit explicitly provisional decisions')
+ p.add_argument('--score-tail',type=float,default=0,help='Seconds of verified dead time at each set end to display the result')
+ p.add_argument('--score-font',type=Path,help='Local font covering the player names')
  args=p.parse_args()
+ if not math.isfinite(args.score_tail) or args.score_tail<0:p.error('Invalid --score-tail')
+ if not args.scoreboard and (args.score_preview or args.score_font or args.score_tail):
+  p.error('Score options require --scoreboard')
  src=args.source.resolve(strict=True);dst=args.output.resolve()
  if dst.exists() or dst.with_suffix('.csv').exists():sys.exit('Choose a new output path')
  ff=os.environ.get('FF') or shutil.which('ffmpeg')
@@ -61,21 +68,45 @@ def render():
   blocks=[(key,len(list(block))) for key,block in itertools.groupby(labels)]
   if len({key for key,n in blocks})!=len(blocks):sys.exit('Keep all segments of a point together')
  if not cuts or any(not(0<=s<e and math.isfinite(e)) or round((e-s)*fps)<2 or (j and s<cuts[j-1][1]) for j,(s,e) in enumerate(cuts)):sys.exit('Invalid or overlapping cuts')
+ overlays=[None]*len(cuts)
+ if args.scoreboard:
+  from scorecards import prepare
+  if any(not (r.get('point') or r.get('回合编号')) for r in records):
+   sys.exit('Explicit point IDs required for scoreboard')
+  overlays=prepare(args,src,blocks,root)
  stat=src.stat();key=str(('video-only-gop8',src,stat.st_size,stat.st_mtime_ns,fps,encoder))
  def make(item):
-  s,e=item
+  (s,e),overlay=item
   frames=round((e-s)*fps);length=frames/fps
-  sh=hashlib.sha256(f'{key} {s} {frames}'.encode()).hexdigest()[:20]
+  signature=f'{key} {s} {frames}'
+  if overlay:
+   normal,final=overlay
+   signature+=' scoreboard-v3 '+normal[1]
+   if final:
+    tail=round(args.score_tail*fps)
+    if not 0<tail<frames:raise ValueError('Check --score-tail against final segment')
+    signature+=f' {final[1]} {tail}'
+  sh=hashlib.sha256(signature.encode()).hexdigest()[:20]
   path=root/(sh+'.mov')
   if not path.exists():
    tmp=path.with_suffix('.tmp.mov')
    vf=f'fps={fps}:start_time=0,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={frames},format=yuv420p'
-   subprocess.run(base+['-ss',str(s),'-threads','4','-t',str(length+.12),'-i',str(src),'-map','0:v:0','-an','-vf',vf]+encoder+['-g',str(8*fps),'-video_track_timescale','48000',str(tmp)],check=True)
+   inputs=['-ss',str(s),'-threads','4','-t',str(length+.12),'-i',str(src)]
+   filters=['-map','0:v:0','-vf',vf]
+   if overlay:
+    inputs+=['-i',str(normal[0])]
+    position='overlay=main_w*0.025:main_h*0.037:repeatlast=1'
+    graph=f'[0:v]{vf}[clip];[clip][1:v]{position}'
+    if final:
+     inputs+=['-i',str(final[0])]
+     graph+=f":enable='lt(n,{frames-tail})'[live];[live][2:v]{position}:enable='gte(n,{frames-tail})'"
+    filters=['-filter_complex',graph+'[v]','-map','[v]']
+   subprocess.run(base+inputs+filters+['-an']+encoder+['-g',str(8*fps),'-video_track_timescale','48000',str(tmp)],check=True)
    tmp.replace(path)
   return path,frames
  with ThreadPoolExecutor(args.jobs) as pool:
   parts=[]
-  for j,part in enumerate(pool.map(make,cuts),1):
+  for j,part in enumerate(pool.map(make,zip(cuts,overlays)),1):
    parts.append(part)
    if j%20==0:print(j,len(cuts),flush=True)
  concat=root/'list.txt';meta=root/'chapters.ffmeta'
@@ -83,17 +114,21 @@ def render():
  with concat.open('w') as f,meta.open('w') as m:
   m.write(';FFMETADATA1\n')
   pos=0
-  for j,(_,count) in enumerate(blocks,1):
+  for j,(key,count) in enumerate(blocks,1):
+   ident=key if args.scoreboard else j
    label='热身回合' if j<=args.warmup else '回合'
    begin=cur
    for idx in range(pos,pos+count):
     path,n=parts[idx]
     s,e=cuts[idx]
     f.write(f"file '{path.name}'\n")
-    rows.append([j,label,stamp(cur/fps),stamp((cur+n)/fps),stamp(s),stamp(e),round(n/fps,3),s,e])
+    rows.append([ident,label,stamp(cur/fps),stamp((cur+n)/fps),stamp(s),stamp(e),round(n/fps,3),s,e])
     cur+=n
    pos+=count
-   m.write(f'[CHAPTER]\nTIMEBASE=1/{fps}\nSTART={begin}\nEND={cur}\ntitle={label} {j:03d}\n')
+   number=str(ident) if args.scoreboard else f'{j:03d}'
+   if '\n' in number or '\r' in number:raise ValueError('Single-line ID required')
+   number=''.join(('\\' if ch in '\\;#=' else '')+ch for ch in number)
+   m.write(f'[CHAPTER]\nTIMEBASE=1/{fps}\nSTART={begin}\nEND={cur}\ntitle={label} {number}\n')
  tmp=root/'joined.mp4'
  # One continuous audio decode keeps cuts independent of AAC seek preroll.
  import numpy as np

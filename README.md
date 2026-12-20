@@ -6,13 +6,24 @@
 
 v1.2.0 为每个切点增加全场球路图，复核最后触拍、仍在飞行的球和最终结果。同分内每次发球都要核对落地反弹、网底落球或凌空处理。看不清界内外时保留接发反应，不推定下一次是二发。已有剪辑表可继续用，旧复核记录需补证据。
 
+
+## 可选的逐分比分条
+
+v1.3.0 可配合 [tennis-match-analysis 1.1.0 以上](https://github.com/gongchensu/tennis-match-analysis) 使用。分别安装后，先用分析技能核对逐分得主，生成 scores.json，再从原片和同编号分段表导出。在解压目录运行以下示例时请使用已安装技能的 scripts/run.py 路径。
+
+```sh
+python3 tennis-rally-cut/scripts/run.py render source.mp4 cuts.csv scored.mp4 --scoreboard scores.json --cache scored-parts
+```
+
+左上角显示姓名、发球人、回合编号、局次、各盘局分及开球前小分。同一分多段共用一个比分。改判后按相同缓存路径另存新版。暂判需要 --score-preview，可用 --score-font 指定中文字体。盘末有足够死球尾留时可加 --score-tail 0.5。普通剪辑仍可独立使用。
+
 ## 安装
 
 **用 Codex 安装**。把下面这段发给能访问本机文件和网络的 Codex。
 
 > 请从 https://github.com/gongchensu/tennis-rally-cut/releases/latest 下载 tennis-rally-cut 安装包，解压并阅读使用说明。用 Python 3.12 运行 install.py，安装到当前用户目录并验证 doctor 通过。如已有同名技能，保留现有版本并告诉我。安装完成后告诉我如何调用。
 
-**手动安装**。从 [Releases](https://github.com/gongchensu/tennis-rally-cut/releases/latest) 的 Assets 下载 `tennis-rally-cut-v1.2.0.zip`，解压后在 `install.py` 所在目录运行对应命令。建议使用 64 位 Python 3.12。首次安装需要联网获取依赖。
+**手动安装**。从 [Releases](https://github.com/gongchensu/tennis-rally-cut/releases/latest) 的 Assets 下载 `tennis-rally-cut-v1.3.0.zip`，解压后在 `install.py` 所在目录运行对应命令。建议使用 64 位 Python 3.12。首次安装需要联网获取依赖。
 
 macOS 和 Linux
 

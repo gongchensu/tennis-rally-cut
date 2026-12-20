@@ -21,3 +21,7 @@ You can also give a local Codex session the release link and ask it to read the 
 Candidate detection should be checked against the footage. Try a short sample when changing camera angle. Installation and sample export have been tested on Apple silicon macOS. Windows and Linux have install commands and are untested on real machines.
 
 Download a newer release and add `--upgrade` to the installation command to replace an installed copy with a backup. For a [bug report](https://github.com/gongchensu/tennis-rally-cut/issues), include the skill version, OS, camera angle, and edit time for the affected point.
+
+## Score overlay in v1.3.0
+
+Create a verified scores.json with tennis-match-analysis v1.1.0 or later. Use the installed launcher with `render source.mp4 cuts.csv scored.mp4 --scoreboard scores.json`. Match point IDs exactly. All clips of one point share the pre-serve score. Set `--score-font` for local fonts and `--score-preview` for provisional data. Only use `--score-tail 0.5` if every set ends with at least half a second of dead time. Reuse the cache and choose a fresh output path after corrections.
