@@ -6,6 +6,10 @@ A Codex skill for cutting local tennis footage into playable points. It exports 
 
 Version 1.2.0 adds full-court motion sheets for every cut. Review the last stroke, the last visible live ball and its outcome, including each serve before a retry. Follow tape deflections to the bounce or net drop. Keep the receiver’s reaction when the line call is unclear. Existing cut lists work. Earlier reviews require additional evidence.
 
+## Preview limits and checkpoints in v1.4.0
+
+Keep full review sheets and audio local. Before sending any preview, run `python3 tennis-rally-cut/scripts/preview_budget.py --work work reserve work/crop.jpg`. Send only on exit code 0. Both skills share a local ledger in the same work directory. The default estimates switch to smaller batches at 30 MiB and stop media at 45 MiB. These are precautions. Actual request limits vary. Without readable session history, the helper uses a smaller allowance. Save review tables with `checkpoint.py save` and verify the snapshot with `checkpoint.py verify` before resuming unresolved points. See the [workflow](tennis-rally-cut/references/previews.md).
+
 ## Install
 
 1. Download the ZIP from the **Assets** section of the [latest release](https://github.com/gongchensu/tennis-rally-cut/releases/latest).

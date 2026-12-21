@@ -3,7 +3,9 @@ name: tennis-rally-cut
 description: 本地剪网球视频、叠加逐分比分条、去掉回合间空档、从发球到结束保留所有回合，剔除直播回放卡顿回合，或按回合编号和时间表精剪。支持固定底线机位的低 token 批量分析。
 ---
 
-# 网球回合剪辑 · 1.3.0
+# 网球回合剪辑 · 1.4.0
+
+进行视频复核时，先读[预览限量与续做](references/previews.md)。整场分析和逐分结果保存在本地。**每次向对话回传图片或音频前**，用本目录 scripts/preview_budget.py 的 reserve 预检整批，退出码非零不回传。剪辑和复盘共用同一 work。按局或按批用 scripts/checkpoint.py 保存进度。遇到 413 从已核表和未决项恢复，不能用限量代替逐分核验。
 
 用本技能目录下的 `scripts/run.py` 运行命令。文中 RUN 指 `python3 "<技能目录>/scripts/run.py"`，Windows 可用 `py -3 "<技能目录>\scripts\run.py"`。首次使用先运行 `RUN doctor`。若缺依赖，在技能目录用 Python 3.12 创建 .venv，用该环境的 Python 执行 `-m pip install -r requirements.txt`。不要向系统 Python 写入依赖。
 
