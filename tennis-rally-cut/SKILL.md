@@ -1,13 +1,26 @@
 ---
 name: tennis-rally-cut
-description: 本地剪网球视频、叠加逐分比分条、去掉回合间空档、从发球到结束保留所有回合，剔除直播回放卡顿回合，或按回合编号和时间表精剪。支持固定底线机位的低 token 批量分析。
+description: 本地剪网球视频、制作从发球到得分的完整回合集锦（个人、进攻、精彩得分）、叠加逐分比分条、去掉回合间空档、从发球到结束保留所有回合，剔除直播回放卡顿回合，或按回合编号和时间表精剪。支持固定底线机位的低 token 批量分析。
 ---
 
-# 网球回合剪辑 · 1.4.0
+# 网球回合剪辑 · 1.5.0
 
 进行视频复核时，先读[预览限量与续做](references/previews.md)。整场分析和逐分结果保存在本地。**每次向对话回传图片或音频前**，用本目录 scripts/preview_budget.py 的 reserve 预检整批，退出码非零不回传。剪辑和复盘共用同一 work。按局或按批用 scripts/checkpoint.py 保存进度。遇到 413 从已核表和未决项恢复，不能用限量代替逐分核验。
 
 用本技能目录下的 `scripts/run.py` 运行命令。文中 RUN 指 `python3 "<技能目录>/scripts/run.py"`，Windows 可用 `py -3 "<技能目录>\scripts\run.py"`。首次使用先运行 `RUN doctor`。若缺依赖，在技能目录用 Python 3.12 创建 .venv，用该环境的 Python 执行 `-m pip install -r requirements.txt`。不要向系统 Python 写入依赖。
+
+**集锦默认保留完整回合。** 比赛集锦、个人集锦、精彩得分和进攻集锦都按原回合编号选整分。只有用户明确要求只看最后几拍、从指定击球开始等局部片段时，才可按该范围截取并使用 `render --excerpt`。要求突出进攻、筛选得分、缩短总时长或复用旧片段，都不能据此从相持中途切入。
+
+- 从原片和已核全回合表取同分全部片段，保留发球准备、抛球或下手放球、击球、有效对打及得分结果。一发、二发和擦网重发逐次核实，去掉等待，保留每次发球。旧集锦只用于定位。先修正错误的全回合边界并复核，再选片。
+- 对每个原片分别使用同一原片时间轴的全回合表 full.csv 和集锦表 highlights.csv，保留原编号（point、回合编号或全回合编号）。用独立目录为集锦表生成 starts 复核图，逐段按[发球核验](references/starts.md)核实放球、击球和方向。抛球起手前留约 0.3 秒，集锦检查要求放球前至少有 0.3 秒。单独核验 ends 和 lobs。禁止用相持击球充当发球证据。
+- 导出前用以下命令全量检查并导出。自定义拼接、直接复制和返修也必须对实际使用的分段表执行同样的全量检查。切点、源文件或选段改变后重新检查。缺段、从中途开始、裁掉结果、记录待核或检查失败时，回原片修正，禁止交付。原片缺失发球时标记未决，说明涉及的回合。成片按实际顺序逐章回看开头到发球出拍和最后一拍到结果，反馈漏剪时复查全部同类切点。
+
+```sh
+RUN starts "$src" work/highlights.csv work/highlight-starts
+# 逐段填写 work/highlight-starts/starts.csv 后执行
+RUN starts "$src" work/highlights.csv work/highlight-starts --check --full-cuts work/full.csv
+RUN render "$src" work/highlights.csv outputs/集锦.mp4 --highlights work/full.csv work/highlight-starts --cache work/parts
+```
 
 保留原片顺序、画幅、原声。抛球起手前留约 0.3 秒，确认最后一拍的球路结果和对手最后一次救球的结果在成片中都看得清，再切到下一分。保留直接得分和短分，剔除发球前拍球、捡球、休息、换边及一发失误后重发的空档。同侧连续发球也可能是重发或训练，结合站位确认。热身中有实际发接对打可单独标记。用户指定口径优先。
 

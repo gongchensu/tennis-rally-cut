@@ -34,6 +34,10 @@ def render():
  p.add_argument('--cache',type=Path,default=Path('parts'))
  p.add_argument('--fps',type=int,default=30,choices=(24,25,30,48,50,60))
  p.add_argument('--jobs',type=int,default=3)
+ mode=p.add_mutually_exclusive_group()
+ mode.add_argument('--highlights',type=Path,nargs=2,metavar=('FULL_CSV','STARTS_DIR'),
+                   help='Require complete points and reviewed serves for a match highlight reel')
+ mode.add_argument('--excerpt',action='store_true',help='User explicitly requested partial points')
  rate=p.add_mutually_exclusive_group()
  rate.add_argument('--bitrate',help='Explicit H.264 bitrate override, e.g. 4M')
  rate.add_argument('--crf',type=int,choices=range(0,52),metavar='0..51',help='Constant quality, lower is finer. Default HEVC 19 or AVC 18')
@@ -49,6 +53,29 @@ def render():
   p.error('Score options require --scoreboard')
  src=args.source.resolve(strict=True);dst=args.output.resolve()
  if dst.exists() or dst.with_suffix('.csv').exists():sys.exit('Choose a new output path')
+ with args.csv.open(encoding='utf-8-sig') as f:
+  records=list(csv.DictReader(f))
+ if args.highlights:
+  from starts import check_highlights
+  try:
+   check_highlights(src,records,*args.highlights)
+  except (OSError,KeyError,TypeError,ValueError) as exc:
+   p.error(str(exc))
+ elif not args.excerpt:
+  named_highlight=any('集锦' in path.stem or 'highlight' in path.stem.lower() for path in (args.csv,dst))
+  highlight_table=records and ('全回合编号' in records[0] or '集锦开始' in records[0])
+  if named_highlight or highlight_table:
+   p.error('Highlights require --highlights FULL_CSV STARTS_DIR. Use --excerpt only for explicitly requested partial points.')
+ cuts=[(float(r['start']),float(r['end'])) for r in records]
+ labels=[r.get('point') or r.get('回合编号') or r.get('全回合编号') or str(i) for i,r in enumerate(records)]
+ import itertools
+ blocks=[(key,len(list(block))) for key,block in itertools.groupby(labels)]
+ if len({key for key,n in blocks})!=len(blocks):sys.exit('Keep all segments of a point together')
+ ordered=sorted(cuts) if args.highlights else cuts
+ if not cuts or any(not 0<=s<e or not math.isfinite(e) or round((e-s)*args.fps)<2 for s,e in cuts):
+  sys.exit('Invalid cuts')
+ if any(current[0]<previous[1] for previous,current in zip(ordered,ordered[1:])):
+  sys.exit('Overlapping or out-of-order cuts')
  ff=os.environ.get('FF') or shutil.which('ffmpeg')
  if not ff:
   import imageio_ffmpeg
@@ -60,18 +87,10 @@ def render():
  tag=['-tag:v','hvc1'] if 'libx265' in encoder else []
  print('Encoding',' '.join(encoder),flush=True)
  root=args.cache.resolve();root.mkdir(parents=True,exist_ok=True)
- with args.csv.open(encoding='utf-8-sig') as f:
-  records=list(csv.DictReader(f))
-  cuts=[(float(r['start']),float(r['end'])) for r in records]
-  labels=[r.get('point') or r.get('回合编号') or str(i) for i,r in enumerate(records)]
-  import itertools
-  blocks=[(key,len(list(block))) for key,block in itertools.groupby(labels)]
-  if len({key for key,n in blocks})!=len(blocks):sys.exit('Keep all segments of a point together')
- if not cuts or any(not(0<=s<e and math.isfinite(e)) or round((e-s)*fps)<2 or (j and s<cuts[j-1][1]) for j,(s,e) in enumerate(cuts)):sys.exit('Invalid or overlapping cuts')
  overlays=[None]*len(cuts)
  if args.scoreboard:
   from scorecards import prepare
-  if any(not (r.get('point') or r.get('回合编号')) for r in records):
+  if any(not (r.get('point') or r.get('回合编号') or r.get('全回合编号')) for r in records):
    sys.exit('Explicit point IDs required for scoreboard')
   overlays=prepare(args,src,blocks,root)
  stat=src.stat();key=str(('video-only-gop8',src,stat.st_size,stat.st_mtime_ns,fps,encoder))
@@ -115,7 +134,7 @@ def render():
   m.write(';FFMETADATA1\n')
   pos=0
   for j,(key,count) in enumerate(blocks,1):
-   ident=key if args.scoreboard else j
+   ident=key if args.scoreboard or args.highlights else j
    label='热身回合' if j<=args.warmup else '回合'
    begin=cur
    for idx in range(pos,pos+count):
@@ -125,7 +144,7 @@ def render():
     rows.append([ident,label,stamp(cur/fps),stamp((cur+n)/fps),stamp(s),stamp(e),round(n/fps,3),s,e])
     cur+=n
    pos+=count
-   number=str(ident) if args.scoreboard else f'{j:03d}'
+   number=str(ident) if args.scoreboard or args.highlights else f'{j:03d}'
    if '\n' in number or '\r' in number:raise ValueError('Single-line ID required')
    number=''.join(('\\' if ch in '\\;#=' else '')+ch for ch in number)
    m.write(f'[CHAPTER]\nTIMEBASE=1/{fps}\nSTART={begin}\nEND={cur}\ntitle={label} {number}\n')

@@ -4,6 +4,10 @@
 
 [English quick start](README.en.md)
 
+## v1.5.0 集锦逐分核验发球
+
+比赛和个人集锦默认从发球准备保留到得分结果。只有明确要求截取局部时才从中途开始。用 `render --highlights 全回合表 发球复核目录` 导出时，逐分核对原编号、所有发球片段、起止时间和已核发球记录。漏掉一发、只剩相持、裁掉结果或发球待核都会中止导出。复用片段时同样先执行 `starts --check --full-cuts 全回合表`。具体步骤见技能目录的 SKILL.md。
+
 ## v1.4.0 预览限量和断点恢复
 
 本地生成的复核图和现场报分音频可能在多轮对话中累积，触发 HTTP 413。每批预览前预估用量，默认 30 MiB 起缩小批次，预计达到 45 MiB 时停止回传媒体。实际服务限制可能不同。没有可用会话记录时采用较小的本地额度。逐分结果按批保存，恢复时校验副本再复核未决项。只压缩预览，不改变原片或成片。详见[使用步骤](tennis-rally-cut/references/previews.md)。
@@ -27,7 +31,7 @@ python3 tennis-rally-cut/scripts/run.py render source.mp4 cuts.csv scored.mp4 --
 
 > 请从 https://github.com/gongchensu/tennis-rally-cut/releases/latest 下载 tennis-rally-cut 安装包，解压并阅读使用说明。用 Python 3.12 运行 install.py，安装到当前用户目录并验证 doctor 通过。如已有同名技能，保留现有版本并告诉我。安装完成后告诉我如何调用。
 
-**手动安装**。从 [Releases](https://github.com/gongchensu/tennis-rally-cut/releases/latest) 的 Assets 下载 `tennis-rally-cut-v1.4.0.zip`，解压后在 `install.py` 所在目录运行对应命令。建议使用 64 位 Python 3.12。首次安装需要联网获取依赖。
+**手动安装**。从 [Releases](https://github.com/gongchensu/tennis-rally-cut/releases/latest) 的 Assets 下载 `tennis-rally-cut-v1.5.0.zip`，解压后在 `install.py` 所在目录运行对应命令。建议使用 64 位 Python 3.12。首次安装需要联网获取依赖。
 
 macOS 和 Linux
 

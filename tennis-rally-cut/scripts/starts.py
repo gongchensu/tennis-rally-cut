@@ -31,6 +31,65 @@ def issue(r,s,e):
     if r.get('status')!='ok':return 'pending'
     return ''
 
+def point_id(row):
+    return row.get('point') or row.get('回合编号') or row.get('全回合编号')
+
+def review_id(source, point, start, end, next_start):
+    stat = source.stat()
+    signature = (str(source.resolve()), stat.st_size, stat.st_mtime_ns)
+    data = (signature, point, start, end, next_start)
+    return hashlib.sha256(repr(data).encode()).hexdigest()[:20]
+
+def point_segments(rows):
+    groups = {}
+    previous = None
+    for row in rows:
+        point = point_id(row)
+        if not point or not point.strip():
+            raise ValueError('Highlights require original point IDs')
+        if point != previous and point in groups:
+            raise ValueError(f'Keep all serves of point {point} together')
+        start, end = float(row['start']), float(row['end'])
+        segments = groups.setdefault(point, [])
+        if not 0 <= start < end or not math.isfinite(end) or (segments and start < segments[-1][1]):
+            raise ValueError(f'Invalid segment order or times for point {point}')
+        segments.append((start, end))
+        previous = point
+    if not groups:
+        raise ValueError('No points')
+    return groups
+
+def check_highlights(source, rows, full_cuts, folder):
+    """Check the actual edit against reviewed serves and the complete point list."""
+    selected = point_segments(rows)
+    with full_cuts.open(encoding='utf-8-sig') as f:
+        full = point_segments(csv.DictReader(f))
+    review_file = folder / 'starts.csv'
+    with review_file.open(encoding='utf-8-sig') as f:
+        reviews = {r['id']: r for r in csv.DictReader(f)}
+    errors = []
+    for point, segments in selected.items():
+        expected = full.get(point, [])
+        if len(segments) != len(expected):
+            errors.append(f'{point}: expected {len(expected)} segments, got {len(segments)}')
+            continue
+        for i, (start, end) in enumerate(segments):
+            original_start, original_end = expected[i]
+            next_start = segments[i+1][0] if i+1 < len(segments) else None
+            key = review_id(source, point, start, end, next_start)
+            review = reviews.get(key, {})
+            problem = issue(review, start, end)
+            if start > original_start + 0.000001 or end < original_end - 0.000001:
+                problem = 'cut excludes part of the full segment'
+            elif not problem and review['action'] not in ('serve', 'underarm'):
+                problem = 'match highlights require a verified serve'
+            elif not problem and float(review['release_s']) - start < 0.299999:
+                problem = 'keep 0.3 seconds before ball release'
+            if problem:
+                errors.append(f'{point}@{start}: {problem}')
+    if errors:
+        raise ValueError('Incomplete highlights: ' + ', '.join(errors))
+
 def panel(ff,src,s,e):
     # Far baseline enlarged over the whole court. Include the toss above the head.
     raw=subprocess.check_output([ff,'-nostdin','-v','error','-threads','2','-ss',str(s),'-i',str(src),'-an','-vf','fps=10:start_time=0,scale=960:540:flags=bilinear','-frames:v','31','-pix_fmt','bgr24','-f','rawvideo','-'])
@@ -53,11 +112,21 @@ def main():
     p.add_argument('cuts',type=Path)
     p.add_argument('folder',type=Path)
     p.add_argument('--check',action='store_true')
+    p.add_argument('--full-cuts',type=Path,help='Check every highlight against complete source points')
     p.add_argument('--jobs',type=int,default=3)
     p.add_argument('--points',nargs='+',help='Limit review to these points')
     a=p.parse_args()
     with a.cuts.open(encoding='utf-8-sig') as f:rows=list(csv.DictReader(f))
-    labels=[r.get('point') or r.get('回合编号') or str(i+1) for i,r in enumerate(rows)]
+    if a.full_cuts:
+        if not a.check or a.points:
+            p.error('--full-cuts requires --check on the entire selection')
+        try:
+            check_highlights(a.source, rows, a.full_cuts, a.folder)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            p.error(str(exc))
+        print(len(rows), 'verified highlight segments')
+        return
+    labels=[point_id(r) or str(i+1) for i,r in enumerate(rows)]
     if not labels:p.error('No clips')
     subset=set(a.points or labels)
     if subset-set(labels):p.error('Unknown point')
@@ -67,8 +136,6 @@ def main():
     old={}
     if file.exists():
         with file.open(encoding='utf-8-sig') as f:old={r['id']:r for r in csv.DictReader(f)}
-    st=a.source.stat()
-    sig=(str(a.source.resolve()),st.st_size,st.st_mtime_ns)
     check=[];active=[];missing=[]
     for i,r in enumerate(rows):
         j=labels[i]
@@ -76,7 +143,7 @@ def main():
         if not math.isfinite(e) or not 0<=s<e:p.error('Invalid cut')
         nxt=float(rows[i+1]['start']) if i+1<len(rows) and labels[i+1]==j else None
         kind='retry' if nxt is not None else 'last'
-        key=hashlib.sha256(repr((sig,j,s,e,nxt)).encode()).hexdigest()[:20]
+        key=review_id(a.source,j,s,e,nxt)
         rec=dict(old.get(key,dict(status='pending')))
         rec.update(id=key,point=j,kind=kind,start=s,end=e,image=key+'.jpg')
         if j in subset:
